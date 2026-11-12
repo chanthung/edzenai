@@ -1,5 +1,7 @@
 # Roadmap
 
+- [ ] Phase 2 safe academic import: four-sheet mapping/template, explicit resolution and held-row export, append-only school/year-authorized saves, isolated tests, preview evidence and completion report. No schema/timetable changes or generation.
+
 - [x] Prepare Stage 1 review-only consolidated candidate, standalone logical rollback and verification checklist; audit current-main writers and Cherry visibility. 119 tests pass; live remains unchanged. Candidate is explicitly not final/tested.
 - [ ] Complete draft-compatible section writers, import designation/readiness filters, clean 0012 rollback/reapply/checksums, fingerprint cleanup and engine-path tests: blocked on execution in existing isolated draft's own chat and unavailable external Python source. No live apply or draft acceptance.
 
