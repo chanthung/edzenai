@@ -23,13 +23,15 @@ Saved to your Files and added to the "Stage 1 production review" collection:
 
 Migration contents, all additive, with lock and statement timeouts and safe to re-run:
 
-| Change | Detail |
-|---|---|
-| `teacher_subject_assignments.section` | text, nullable. No backfill: every existing row stays NULL. |
-| `teacher_subject_assignments.included_in_timetable` | boolean, not null, default true. |
-| `school_teachers.included_in_timetable` | boolean, not null, default true. No automatic switching-off of any staff member; that stays a separate, reviewed step. |
-| Uniqueness | Add a new rule on school + year + teacher + subject + class + section (NULL treated as one value), then remove the old index. Existing rows cannot conflict, since they all have NULL section and already satisfy the old rule. |
-| Column comment | "NULL section = this teacher is assigned to ALL sections of this class (legacy behavior) — review and split per section if the class has more than one section." |
+
+| Change                                              | Detail                                                                                                                                                                                                                          |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `teacher_subject_assignments.section`               | text, nullable. No backfill: every existing row stays NULL.                                                                                                                                                                     |
+| `teacher_subject_assignments.included_in_timetable` | boolean, not null, default true.                                                                                                                                                                                                |
+| `school_teachers.included_in_timetable`             | boolean, not null, default true. No automatic switching-off of any staff member; that stays a separate, reviewed step.                                                                                                          |
+| Uniqueness                                          | Add a new rule on school + year + teacher + subject + class + section (NULL treated as one value), then remove the old index. Existing rows cannot conflict, since they all have NULL section and already satisfy the old rule. |
+| Column comment                                      | "NULL section = this teacher is assigned to ALL sections of this class (legacy behavior) — review and split per section if the class has more than one section."                                                                |
+
 
 Rollback: refuses to run while any section-specific rows exist that would collide under the old rule (it lists them), then restores the old index, removes the new rule and drops the three new columns. No policies, functions or other tables are touched by either file.
 
@@ -67,4 +69,8 @@ The migration is applied only to the draft's test database, never to live.
 - New constraint: `UNIQUE NULLS NOT DISTINCT (school_id, academic_year_id, teacher_id, subject_id, class_name, section)`; old index `tsa_teacher_subject_school_class_year_uidx` dropped after it is in place. Section is trimmed and upper-cased on save in the app; no new database trigger in this stage.
 - Existing RLS on `teacher_subject_assignments` is row-based on `school_id`/`teacher_id` and needs no change for new columns.
 - Files expected to change in the draft: `src/hooks/useTeacherSubjects.ts`, `src/hooks/useTeachingAssignments.ts`, `src/components/admin/teaching/*`, `src/components/admin/EditTeacherDialog.tsx`, a new split dialog and a small pure helper in `src/lib` with its test.
-- This overlaps the earlier Stage 1 v2 review file (which also adds `section`). The Stage 2 files are a smaller standalone alternative; only one of the two should ever be applied to live.
+- This overlaps the earlier Stage 1 v2 review file (which also adds `section`). The Stage 2 files are a smaller standalone alternative; only one of the two should ever be applied to live.  
+  
+
+  "When an admin changes a single row's section via the per-assignment dropdown (not the Split action) in a way that leaves other sections of that class with zero remaining teacher coverage for that subject, show a confirmation warning before saving — do not silently narrow coverage."  
+  *"Before final review, explicitly mark* `EdZenAI-Stage1-Consolidated-Migration_v2.sql` *as superseded/deprecated in the Stage 1 production review collection, or merge any unique value it has into the Stage 2 files, so there is exactly one authoritative migration path to production."*
