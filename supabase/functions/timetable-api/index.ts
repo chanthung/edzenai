@@ -1,6 +1,14 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { z } from "npm:zod@3";
+import {
+  deriveClassSections,
+  deriveClassSubjects,
+  deriveClassTeachers,
+  type AssignmentRow,
+  type NamedRow,
+  type ReqRow,
+} from "./derive.ts";
 
 const ENGINE_SECRET_HEADER = "x-timetable-engine-secret";
 
@@ -194,6 +202,10 @@ async function fetchSchedule(
     subjects,
     teacher_availability: avail,
     room_requirements: roomReqs,
+    // Derived, additive fields. Built from configuration only, never from students or enrolments.
+    class_sections: deriveClassSections(reqs as ReqRow[]),
+    class_subjects: deriveClassSubjects(reqs as ReqRow[], subjects as NamedRow[]),
+    class_teachers: deriveClassTeachers(tsa as AssignmentRow[], subjects as NamedRow[], teachers as NamedRow[]),
   });
 }
 
