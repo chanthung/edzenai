@@ -12,6 +12,7 @@ export interface Teacher {
   employee_id: string | null;
   role: string;
   is_active: boolean;
+  included_in_timetable?: boolean;
   created_at: string;
   updated_at: string;
   date_of_joining?: string | null;
@@ -165,10 +166,10 @@ export function useTeachers() {
   });
 
   const updateTeacher = useMutation({
-    mutationFn: async ({ id, name, is_active, employee_id, hr }: { id: string; name: string; is_active: boolean; employee_id?: string | null; hr?: TeacherHrFields }) => {
+    mutationFn: async ({ id, name, is_active, employee_id, hr, included_in_timetable }: { id: string; name: string; is_active: boolean; employee_id?: string | null; hr?: TeacherHrFields; included_in_timetable?: boolean }) => {
       const { error } = await supabase
         .from('school_teachers')
-        .update({ name, is_active, ...(employee_id !== undefined ? { employee_id } : {}), ...(hr ?? {}) })
+        .update({ name, is_active, ...(included_in_timetable !== undefined ? { included_in_timetable } : {}), ...(employee_id !== undefined ? { employee_id } : {}), ...(hr ?? {}) })
         .eq('id', id);
       if (error) throw error;
     },

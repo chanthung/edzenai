@@ -13,6 +13,10 @@ import { sortClassNames } from "@/lib/class-sort";
 import { cn } from "@/lib/utils";
 import { AssignTeachersPopover } from "./AssignTeachersPopover";
 import { TeacherSummaryPopover } from "./TeacherSummaryPopover";
+import { useTeachingSections } from "@/hooks/useTeachingSections";
+import { assignmentScope } from "@/lib/teaching-sections";
+import { SectionReviewBadge } from "./AssignmentScopeControls";
+import { Button } from "@/components/ui/button";
 import { FieldHelp } from "@/components/ui/field-help";
 
 export function TeachingAssignmentsMatrix({ teachers, canEdit, onEditTeacher }: { teachers: Teacher[]; canEdit: boolean; onEditTeacher?: (t: Teacher) => void }) {
@@ -26,15 +30,17 @@ export function TeachingAssignmentsMatrix({ teachers, canEdit, onEditTeacher }: 
   const { data: subjects = [], isLoading: loadingSubjects } = useSubjectsWithClasses();
   const { data: assignments = [], isLoading: loadingAssignments } = useSchoolTeachingAssignments(selectedYear);
 
+  const { data: sectionMap = {}, isLoading: loadingSections, error: sectionsError } = useTeachingSections(selectedYear);
+
   const teacherById = useMemo(() => new Map(teachers.map(t => [t.id, t])), [teachers]);
   const subjectIndex = useMemo(() => new Map(subjects.map((s, i) => [s.id, { name: s.name, i }])), [subjects]);
   const subjectName = (id: string) => subjectIndex.get(id)?.name ?? "Unknown subject";
   const subjectOrder = (id: string) => subjectIndex.get(id)?.i ?? 9999;
   const cellMap = useMemo(() => {
-    const m = new Map<string, string[]>();
+    const m = new Map<string, typeof assignments>();
     for (const a of assignments) {
       const k = `${a.subject_id}::${a.class_name}`;
-      m.set(k, [...(m.get(k) ?? []), a.teacher_id]);
+      m.set(k, [...(m.get(k) ?? []), a]);
     }
     return m;
   }, [assignments]);
@@ -49,7 +55,7 @@ export function TeachingAssignmentsMatrix({ teachers, canEdit, onEditTeacher }: 
     .filter(s => subjectFilter === "all" || s.id === subjectFilter)
     .filter(s => !onlyUnassigned || s.assigned_classes.some(c => !cellMap.has(`${s.id}::${c}`)));
 
-  const loading = loadingSubjects || loadingAssignments || current.isLoading;
+  const loading = loadingSubjects || loadingAssignments || loadingSections || current.isLoading;
 
   return (
     <Card>
@@ -94,7 +100,7 @@ export function TeachingAssignmentsMatrix({ teachers, canEdit, onEditTeacher }: 
             {total - covered > 0 && <> · <span className="text-amber-700">{total - covered} need a teacher</span></>}
           </p>
         )}
-        <p className="text-xs text-muted-foreground">Assignments apply to a whole class (all its sections).</p>
+        {sectionsError && <p role="alert" className="text-sm text-destructive">Configured sections could not be loaded. Section editing is unavailable.</p>}
       </CardHeader>
       <CardContent>
         {loading ? (
@@ -129,24 +135,25 @@ export function TeachingAssignmentsMatrix({ teachers, canEdit, onEditTeacher }: 
                           <td key={c} className="px-3 py-2 align-top">
                             <div className="flex items-start gap-1">
                               <div className="flex flex-col gap-0.5 text-left">
-                                {ids.map(id => {
+                                {ids.map(a => {
+                                  const id = a.teacher_id;
                                   const t = teacherById.get(id);
-                                  const label = <span className={cn("text-sm", t && !t.is_active && "text-muted-foreground line-through")}>{t?.name ?? "Unknown"}</span>;
-                                  return t ? (
+                                  const label = <span className="space-y-1"><span className={cn("block text-sm", t && !t.is_active && "text-muted-foreground line-through")}>{t?.name ?? "Unknown"}</span><span className="block text-xs text-muted-foreground">{assignmentScope(a)}{a.included_in_timetable === false ? " · Not in timetable" : ""}</span></span>;
+                                  return <div key={a.id ?? `${id}-${a.section}`} className="space-y-1">{t ? (
                                     <TeacherSummaryPopover
-                                      key={id} teacher={t} assignments={assignments}
+                                      key={a.id} teacher={t} assignments={assignments}
                                       subjectName={subjectName} subjectOrder={subjectOrder}
                                       onEdit={canEdit ? onEditTeacher : undefined}
-                                      trigger={<button type="button" className="rounded px-1 text-left hover:bg-muted/60 hover:underline">{label}</button>}
+                                      trigger={<Button variant="ghost" className="h-auto px-1 text-left justify-start font-normal whitespace-normal">{label}</Button>}
                                     />
-                                  ) : <span key={id} className="px-1">{label}</span>;
+                                  ) : <span className="px-1">{label}</span>}<SectionReviewBadge row={a} sections={sectionMap[c] ?? []} /></div>;
                                 })}
                               </div>
                               {canEdit && (
                                 <AssignTeachersPopover
                                   subjectId={s.id} subjectName={s.name} className={c}
-                                  academicYearId={selectedYear} teachers={teachers} assignments={assignments}
-                                  trigger={<button type="button" aria-label="Change teachers" title="Change teachers" className="rounded p-0.5 text-muted-foreground hover:bg-muted/60 hover:text-foreground"><Pencil className="h-3 w-3" /></button>}
+                                  academicYearId={selectedYear} teachers={teachers} assignments={assignments} disabled={!!sectionsError}
+                                  trigger={<Button variant="ghost" size="icon" aria-label={`Change teachers for ${s.name}, ${c}`} title="Change teachers" className="h-7 w-7"><Pencil className="h-3 w-3" /></Button>}
                                 />
                               )}
                             </div>
@@ -163,8 +170,8 @@ export function TeachingAssignmentsMatrix({ teachers, canEdit, onEditTeacher }: 
                           {canEdit ? (
                             <AssignTeachersPopover
                               subjectId={s.id} subjectName={s.name} className={c}
-                              academicYearId={selectedYear} teachers={teachers} assignments={assignments}
-                              trigger={<button type="button" className="rounded-md px-1 py-0.5 hover:bg-muted/60 text-left">{content}</button>}
+                              academicYearId={selectedYear} teachers={teachers} assignments={assignments} disabled={!!sectionsError}
+                              trigger={<Button variant="ghost" className="h-auto px-1 py-0.5 text-left">{content}</Button>}
                             />
                           ) : <span className="text-xs text-amber-700">Unassigned</span>}
                         </td>

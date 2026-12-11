@@ -2,6 +2,11 @@ import { useState, useEffect, useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import { useTeachingSections } from "@/hooks/useTeachingSections";
+import { useSchoolTeachingAssignments } from "@/hooks/useTeachingAssignments";
+import { AssignmentScopeControls } from "./teaching/AssignmentScopeControls";
+import { assignmentKey, normalizeAssignment, normalizeSection, lostCoverage, type SectionAssignment } from "@/lib/teaching-sections";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -30,6 +35,11 @@ export function EditTeacherDialog({ teacher, open, onOpenChange }: EditTeacherDi
   const { assignments, yearlessCount, isLoading: loadingSubjectAssignments, updateAssignments } = useTeacherSubjects(teacher?.id, currentYear.academic_year_id);
   const { data: subjects = [], isLoading: loadingSubjects } = useSubjectsWithClasses();
 
+  const { data: sections = {}, isLoading: loadingSections, error: sectionsError } = useTeachingSections(currentYear.academic_year_id);
+  const { data: schoolAssignments = [], isLoading: loadingSchoolAssignments, error: assignmentsError } = useSchoolTeachingAssignments(currentYear.academic_year_id);
+  const [draftRows, setDraftRows] = useState<SectionAssignment[]>([]);
+  const [included, setIncluded] = useState(true);
+  const [coverageWarning, setCoverageWarning] = useState<string[]>([]);
   const [editName, setEditName] = useState("");
   const [editEmail, setEditEmail] = useState("");
   const [hr, setHr] = useState<TeacherHrFields>(EMPTY_HR);
@@ -41,6 +51,8 @@ export function EditTeacherDialog({ teacher, open, onOpenChange }: EditTeacherDi
   useEffect(() => {
     if (teacher) {
       setEditName(teacher.name);
+      setIncluded(teacher.included_in_timetable ?? true);
+      setCoverageWarning([]);
       setEditEmail(teacher.email ?? "");
       setHr({
         date_of_joining: teacher.date_of_joining ?? null,
@@ -57,6 +69,7 @@ export function EditTeacherDialog({ teacher, open, onOpenChange }: EditTeacherDi
   }, [teacher]);
 
   useEffect(() => {
+    setDraftRows(assignments);
     const pairs = new Set(assignments.map(a => `${a.subject_id}::${a.class_name}`));
     setSelectedPairs(pairs);
     // Auto-expand subjects that have assignments
@@ -66,16 +79,26 @@ export function EditTeacherDialog({ teacher, open, onOpenChange }: EditTeacherDi
 
   const hasAccount = !!teacher?.user_id;
 
-  const handleSave = async () => {
+  const handleSave = async (confirmed = false) => {
     if (!teacher || loadingSubjectAssignments || loadingSubjects || !editName.trim() || (hasAccount && !editEmail.trim())) return;
     const hrError = validateHr(hr);
     if (hrError) { toast.error(hrError); return; }
 
+    const nextRows = [...draftRows.filter(r => selectedPairs.has(`${r.subject_id}::${r.class_name}`))];
+    for (const key of selectedPairs) {
+      const [subject_id, class_name] = key.split('::');
+      if (!nextRows.some(r => r.subject_id === subject_id && r.class_name === class_name)) nextRows.push({ subject_id, class_name, section: null, included_in_timetable: true });
+    }
+    const after = [...schoolAssignments.filter(r => r.teacher_id !== teacher.id), ...nextRows.map(r => ({ ...r, teacher_id: teacher.id }))];
+    const changedScope = nextRows.filter(r => assignments.some(a => a.id === r.id && normalizeSection(a.section) !== normalizeSection(r.section)));
+    const losses = changedScope.flatMap(r => lostCoverage(schoolAssignments, after, r.subject_id, r.class_name, sections[r.class_name] ?? []).map(s => `${r.class_name} ${s}`));
+    if (losses.length && !confirmed) { setCoverageWarning([...new Set(losses)]); return; }
     try {
       await updateTeacher.mutateAsync({
         id: teacher.id,
         name: editName.trim(),
         is_active: teacher.is_active,
+        included_in_timetable: included,
         hr: {
           ...hr,
           designation: hr.designation?.trim() || null,
@@ -95,18 +118,12 @@ export function EditTeacherDialog({ teacher, open, onOpenChange }: EditTeacherDi
       if (error) toast.error("Failed to update email");
     }
 
-    const assignmentsChanged = selectedPairs.size !== assignments.length
-      || assignments.some(a => !selectedPairs.has(`${a.subject_id}::${a.class_name}`));
+    const signature = (rows: SectionAssignment[]) => JSON.stringify(rows.map(r => [assignmentKey(r), r.included_in_timetable ?? true]).sort());
+    const assignmentsChanged = signature(nextRows) !== signature(assignments);
     if (currentYear.academic_year_id && assignmentsChanged) {
-      const assignmentPairs = Array.from(selectedPairs).map(key => {
-        const [subject_id, class_name] = key.split('::');
-        return { subject_id, class_name };
-      });
-      await updateAssignments.mutateAsync({
-        teacherId: teacher.id,
-        academicYearId: currentYear.academic_year_id,
-        assignments: assignmentPairs,
-      });
+      try {
+        await updateAssignments.mutateAsync({ teacherId: teacher.id, academicYearId: currentYear.academic_year_id, assignments: nextRows });
+      } catch { return; }
     } else if (!currentYear.academic_year_id && assignmentsChanged) {
       toast.warning("Subject assignments were not saved", { description: "Set a single current academic year first." });
     }
@@ -134,7 +151,7 @@ export function EditTeacherDialog({ teacher, open, onOpenChange }: EditTeacherDi
     const key = `${subjectId}::${className}`;
     setSelectedPairs(prev => {
       const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
+      if (next.has(key)) { next.delete(key); setDraftRows(rows => rows.filter(r => !(r.subject_id === subjectId && r.class_name === className))); }
       else next.add(key);
       return next;
     });
@@ -146,7 +163,7 @@ export function EditTeacherDialog({ teacher, open, onOpenChange }: EditTeacherDi
       const allSelected = classes.every(cn => next.has(`${subjectId}::${cn}`));
       classes.forEach(cn => {
         const key = `${subjectId}::${cn}`;
-        if (allSelected) next.delete(key);
+        if (allSelected) { next.delete(key); setDraftRows(rows => rows.filter(r => !(r.subject_id === subjectId && r.class_name === cn))); }
         else next.add(key);
       });
       return next;
@@ -168,7 +185,7 @@ export function EditTeacherDialog({ teacher, open, onOpenChange }: EditTeacherDi
     return classes.filter(cn => selectedPairs.has(`${subjectId}::${cn}`)).length;
   };
 
-  const isLoading = loadingSubjectAssignments || loadingSubjects;
+  const isLoading = loadingSubjectAssignments || loadingSubjects || loadingSections || loadingSchoolAssignments;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -216,6 +233,10 @@ export function EditTeacherDialog({ teacher, open, onOpenChange }: EditTeacherDi
           </div>
 
           <TeacherHrSection value={hr} onChange={setHr} />
+          <label className="flex justify-between items-center text-sm gap-3 rounded-xl border p-3">
+            <span>Include in timetable <FieldHelp label="Help about staff timetable inclusion"><p>This switch only controls timetable inclusion. Login access and employment status do not change.</p></FieldHelp></span>
+            <Switch checked={included} onCheckedChange={setIncluded} aria-label="Include staff member in timetable" />
+          </label>
 
           {/* Subject-Class Assignments */}
           <div className="space-y-2">
@@ -282,15 +303,22 @@ export function EditTeacherDialog({ teacher, open, onOpenChange }: EditTeacherDi
                       </div>
                       {isExpanded && sortedClasses.length > 0 && (
                         <div className="pl-10 pr-3 pb-2 space-y-1">
-                          {sortedClasses.map(cn => (
-                            <label key={cn} className="flex items-center gap-2 cursor-pointer hover:bg-muted/50 rounded px-2 py-0.5">
-                              <Checkbox
-                                checked={selectedPairs.has(`${subject.id}::${cn}`)}
-                                onCheckedChange={() => toggleSubjectClass(subject.id, cn)}
-                              />
-                              <span className="text-sm text-muted-foreground">{cn}</span>
-                            </label>
-                          ))}
+                          {sortedClasses.map(cn => {
+                            const assigned = selectedPairs.has(`${subject.id}::${cn}`);
+                            const scopeRows = draftRows.filter(r => r.subject_id === subject.id && r.class_name === cn);
+                            const shown = scopeRows.length ? scopeRows : [{ subject_id: subject.id, class_name: cn, section: null, included_in_timetable: true }];
+                            return <div key={cn} className="space-y-2 py-1">
+                              <label className="flex items-center gap-2 cursor-pointer rounded px-2 py-0.5">
+                                <Checkbox checked={assigned} onCheckedChange={() => toggleSubjectClass(subject.id, cn)} />
+                                <span className="text-sm text-muted-foreground">{cn}</span>
+                              </label>
+                              {assigned && shown.map((row, i) => <AssignmentScopeControls key={row.id ?? i} row={row} sections={sections[cn] ?? []} disabled={!!sectionsError || !!assignmentsError}
+                                onChange={next => { setCoverageWarning([]); setDraftRows(prev => {
+                                  if (!scopeRows.length) return [...prev, next];
+                                  return prev.map(r => r === row ? next : r);
+                                }); }} />)}
+                            </div>;
+                          })}
                         </div>
                       )}
                       {isExpanded && sortedClasses.length === 0 && (
@@ -323,9 +351,14 @@ export function EditTeacherDialog({ teacher, open, onOpenChange }: EditTeacherDi
           </div>
           )}
         </div>
+        {(sectionsError || assignmentsError) && <p role="alert" className="text-sm text-destructive">Could not load section coverage. Please retry before saving.</p>}
+        {coverageWarning.length > 0 && <div role="alert" className="rounded-xl border border-destructive/30 p-3 text-sm space-y-2">
+          <p>{coverageWarning.join(', ')} will lose their last teacher for the changed subject. Save narrower coverage?</p>
+          <Button variant="outline" size="sm" onClick={() => handleSave(true)}>Confirm narrower coverage</Button>
+        </div>}
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
-            <Button onClick={handleSave} disabled={isLoading || updateTeacher.isPending || updateAssignments.isPending}>
+            <Button onClick={() => handleSave()} disabled={isLoading || !!sectionsError || !!assignmentsError || updateTeacher.isPending || updateAssignments.isPending}>
             {(updateTeacher.isPending || updateAssignments.isPending) ? "Saving..." : "Save Changes"}
           </Button>
         </DialogFooter>

@@ -64,6 +64,13 @@
       "when": 1792558784378,
       "tag": "0008_stage2_targeted_teacher_invites",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796926304151,
+      "tag": "0009_stage2_section_teaching_assignments",
+      "breakpoints": true
     }
   ]
 }
